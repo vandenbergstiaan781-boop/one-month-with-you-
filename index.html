@@ -93,6 +93,13 @@ body::before{background:url("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/
 /* popup: whole photo always visible */
 #m-photo{position:relative;aspect-ratio:auto;height:52vh;height:52dvh;max-height:none;background:#171022}
 #m-photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center;background:transparent}
+/* day locks */
+#grid .card.locked .photo img{filter:blur(22px) brightness(.45);transform:scale(1.15)}
+#grid .card.locked .photo::after{content:"🔒";position:absolute;inset:0;display:grid;place-items:center;font-size:2.2rem;filter:drop-shadow(0 0 10px #b9a0f2)}
+#grid .card .photo{position:relative}
+#lock{width:min(90vw,340px);padding:26px 20px;text-align:center}
+#code{width:100%;margin:14px 0 6px;padding:12px;font:500 1.4rem var(--ui);letter-spacing:.2em;text-align:center;background:#0006;color:var(--text);border:1px solid var(--lilac);border-radius:12px}
+#code-error{min-height:1.5em;margin-bottom:10px;color:#f6d58e}
 </style>
 </head>
 <body>
@@ -139,6 +146,18 @@ Stiaan</article>
   </div>
 </dialog>
 
+<dialog id="lock" aria-labelledby="lock-title">
+  <form id="lock-form">
+    <h2 id="lock-title"></h2>
+    <input id="code" type="text" inputmode="numeric" autocomplete="off" aria-label="Passcode" placeholder="Passcode">
+    <p id="code-error" role="alert"></p>
+    <div class="nav">
+      <button type="button" id="lock-cancel">Cancel</button>
+      <button>Unlock</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 /* =============== ✏️ EDIT THESE =============== */
 
@@ -170,6 +189,9 @@ const memories = [
     songTitle: "Inge 2 - Die Piesangskille" }
 ];
 
+// Unlock codes for cards 1 to 6 (keep the quotes so leading zeros work)
+const CODES = ["1124", "66789", "09123", "59213", "78423", "112342"];
+
 /* =============== App code =============== */
 const $ = id => document.getElementById(id);
 const modal = $("modal");
@@ -192,6 +214,54 @@ function setPhoto(box, memory) {
   box.replaceChildren(img);
 }
 
+// Day locks. Unlocked cards are remembered on this device
+const STORE = "anniversary-unlocked";
+let saved = [];
+try { saved = JSON.parse(localStorage.getItem(STORE)) || []; } catch (e) {}
+const unlocked = new Set(saved);
+let asking = 0;
+
+function paint(card, i) {
+  const open = unlocked.has(i);
+  card.classList.toggle("locked", !open);
+  card.querySelector("b").textContent = open ? memories[i].title : `Day ${i + 1}`;
+  card.querySelector("img")?.setAttribute("alt", open ? memories[i].title : "");
+  card.setAttribute("aria-label", open ? memories[i].title : `Day ${i + 1}, locked`);
+}
+function openMemory(i) { modal.showModal(); show(i); }
+function askCode(i) {
+  asking = i;
+  $("lock-title").textContent = `🔒 Day ${i + 1}`;
+  $("code").value = "";
+  $("code-error").textContent = "";
+  $("lock").showModal();
+  $("code").focus();
+}
+$("lock-form").onsubmit = e => {
+  e.preventDefault();
+  if ($("code").value.trim() !== CODES[asking]) {
+    $("code-error").textContent = "Not quite — try again";
+    $("code").select();
+    return;
+  }
+  unlocked.add(asking);
+  try { localStorage.setItem(STORE, JSON.stringify([...unlocked])); } catch (err) {}
+  paint($("grid").children[asking], asking);
+  $("lock").close();
+  openMemory(asking);
+};
+$("lock-cancel").onclick = () => $("lock").close();
+$("lock").onclick = e => { if (e.target === $("lock")) $("lock").close(); };
+
+// Previous / Next / swipe skip cards that are still locked
+function step(dir) {
+  const n = memories.length;
+  for (let k = 1; k < n; k++) {
+    const j = (current + dir * k + n * k) % n;
+    if (unlocked.has(j)) return show(j);
+  }
+}
+
 // Build the grid
 memories.forEach((memory, i) => {
   const card = document.createElement("button");
@@ -199,7 +269,8 @@ memories.forEach((memory, i) => {
   card.innerHTML = '<span class="photo"></span><b></b>';
   setPhoto(card.children[0], memory);
   card.children[1].textContent = memory.title;
-  card.onclick = () => { modal.showModal(); show(i); };
+  card.onclick = () => unlocked.has(i) ? openMemory(i) : askCode(i);
+  paint(card, i);
   $("grid").append(card);
 });
 
@@ -215,14 +286,14 @@ function show(i) {
 }
 
 // Buttons, tap outside, arrow keys (Esc closes automatically)
-$("prev").onclick = () => show(current - 1);
-$("next").onclick = () => show(current + 1);
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
 $("close").onclick = () => modal.close();
 modal.onclick = e => { if (e.target === modal) modal.close(); };
 document.addEventListener("keydown", e => {
   if (!modal.open) return;
-  if (e.key === "ArrowLeft") show(current - 1);
-  if (e.key === "ArrowRight") show(current + 1);
+  if (e.key === "ArrowLeft") step(-1);
+  if (e.key === "ArrowRight") step(1);
 });
 
 // Swipe left or right
@@ -231,7 +302,7 @@ modal.addEventListener("touchstart", e => { startX = e.touches[0].clientX; start
 modal.addEventListener("touchend", e => {
   const dx = e.changedTouches[0].clientX - startX;
   const dy = e.changedTouches[0].clientY - startY;
-  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) show(current + (dx < 0 ? 1 : -1));
+  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
 });
 
 // One shared player, so two songs never overlap
@@ -288,6 +359,39 @@ $("open-letter").onclick = function () {
   this.setAttribute("aria-expanded", open);
   this.textContent = open ? "Close My Letter" : "Open My Letter";
   if (open) setTimeout(() => $("letter").scrollIntoView({ behavior: "smooth", block: "nearest" }), 500);
+};
+
+// Letter lock (saved separately from the photo cards)
+const LETTER_CODE = "93753";
+const LETTER_STORE = "anniversary-letter-unlocked";
+const letterBtn = $("open-letter");
+const toggleLetter = letterBtn.onclick;
+const cardSubmit = $("lock-form").onsubmit;
+let letterUnlocked = false;
+try { letterUnlocked = localStorage.getItem(LETTER_STORE) === "yes"; } catch (e) {}
+if (!letterUnlocked) letterBtn.textContent = "🔒 Letter for Marilet";
+
+letterBtn.onclick = () => {
+  if (letterUnlocked) return toggleLetter.call(letterBtn);
+  asking = "letter";
+  $("lock-title").textContent = "🔒 Letter";
+  $("code").value = "";
+  $("code-error").textContent = "";
+  $("lock").showModal();
+  $("code").focus();
+};
+$("lock-form").onsubmit = e => {
+  if (asking !== "letter") return cardSubmit(e);
+  e.preventDefault();
+  if ($("code").value.trim() !== LETTER_CODE) {
+    $("code-error").textContent = "Not quite — try again";
+    $("code").select();
+    return;
+  }
+  letterUnlocked = true;
+  try { localStorage.setItem(LETTER_STORE, "yes"); } catch (err) {}
+  $("lock").close();
+  toggleLetter.call(letterBtn);
 };
 </script>
 </body>
